@@ -1,4 +1,4 @@
-# Arrangr v8.3: a song in, an a cappella chart out
+# Arrangr: a song in, an a cappella chart out
 
 Upload an MP3 (or WAV/FLAC/M4A/OGG) and get an a cappella arrangement as MusicXML: a four-part
 group in **SATB, SSAA or TTBB**, with or without a **Solo** line. Every arrangement includes:
