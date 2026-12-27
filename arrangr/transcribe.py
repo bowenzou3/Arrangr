@@ -21,6 +21,9 @@ class Note:
     dur: float            # beats
     midi: int
     vocal: float = 0.0
+    lyric: str | None = None       # syllable sung on this note (lyrics.py)
+    syllabic: str | None = None    # single | begin | middle | end
+    rap: bool = False              # rapped (no real pitch): written with x noteheads
 
 
 @dataclass
@@ -86,6 +89,17 @@ def chord_chart(an: Analysis, grid: Grid, rhythm: str = "auto") -> list[ChordSeg
             segs[-1].end = b + 1
         else:
             segs.append(ChordSeg(b, b + 1, c))
+    # a one-beat 'chord' alone in silence or talking is noise, not the song starting
+    for i, sg in enumerate(segs):
+        if sg.chord.is_none or sg.end - sg.start > 1:
+            continue
+        before = segs[i - 1] if i > 0 else None
+        after = segs[i + 1] if i + 1 < len(segs) else None
+        quiet_b = before is None or (before.chord.is_none and before.end - before.start >= 2)
+        quiet_a = after is None or (after.chord.is_none and after.end - after.start >= 2)
+        if quiet_b and quiet_a:
+            sg.chord = Chord(-1, "")
+    segs = _merge(segs)
     segs = _fill_gaps(segs)
 
     def evidence(seg: ChordSeg, chord: Chord) -> float:
@@ -173,6 +187,7 @@ class KeySeg:
     start: float
     key: Key
     lifted: bool = False          # True when the arranger added this key change
+    lead: float = 0.0             # beats before `start` already spelled in this key (the pivot chord)
 
 
 def key_segments(an: Analysis, grid: Grid) -> list[KeySeg]:
@@ -201,14 +216,38 @@ def key_at(segs: list[KeySeg], beat: float) -> Key:
 SLOTS_PER_BEAT = 12     # analyse on twelfths of a beat; notate on eighths or triplet eighths
 
 
-def transcribe_melody(an: Analysis, grid: Grid, keys: list[KeySeg], chart: list[ChordSeg]) -> list[Note]:
+def tuning_offset(an: Analysis) -> float:
+    """How far (in semitones, -0.5..0.5) the recording sits from A440 equal temperament,
+    from the melody's own pitch track (salience-weighted circular mean)."""
+    x = an.melody_midi
+    v = np.isfinite(x)
+    if v.sum() < 50:
+        return 0.0
+    dev = x[v] - np.round(x[v])
+    w = np.nan_to_num(an.melody_salience[v]) + 1e-6
+    off = float(np.angle(np.sum(w * np.exp(2j * np.pi * dev))) / (2 * np.pi))
+    return off if abs(off) >= 0.06 else 0.0
+
+
+def transcribe_melody(an: Analysis, grid: Grid, keys: list[KeySeg], chart: list[ChordSeg],
+                      swing=None, feel: str = "auto") -> list[Note]:
+    """The sung line as notes on the beat grid.
+
+    Rhythm: straight music is written in eighths and 16ths.  Triplets are used only where the
+    band swings (swing(bar) is True, or feel='triplet'), or for an unmistakable triplet: notes
+    exactly on the beat, 1/3 and 2/3 and nothing in between.
+    Pitch: tuning-corrected; a note keeps going while the pitch stays within ~3/4 semitone of
+    its centre (vibrato and scoops don't split it) and its pitch is the median of its middle."""
+    m = grid.beats_per_bar
+    tune = tuning_offset(an)
+    mel = an.melody_midi - tune
     pos = grid.time_to_beat(an.frame_times)
     ok = np.isfinite(pos)
     slot_of = np.full(len(pos), -1)
     slot_of[ok] = np.floor(pos[ok] * SLOTS_PER_BEAT).astype(int)
     n_slots = grid.total_beats * SLOTS_PER_BEAT
 
-    slot_pitch = [None] * n_slots
+    slot_f = np.full(n_slots, np.nan)
     slot_onset = np.zeros(n_slots)
     slot_vocal = np.zeros(n_slots)
     slot_sal = np.zeros(n_slots)
@@ -219,10 +258,10 @@ def transcribe_melody(an: Analysis, grid: Grid, keys: list[KeySeg], chart: list[
         fr = order[bounds[s]:bounds[s + 1]]
         if len(fr) == 0:
             continue
-        x = an.melody_midi[fr]
+        x = mel[fr]
         v = np.isfinite(x)
         if v.mean() >= 0.5:
-            slot_pitch[s] = int(np.round(np.median(x[v])))
+            slot_f[s] = float(np.median(x[v]))
             slot_vocal[s] = float(np.mean(an.melody_vocal[fr][v]))
             slot_sal[s] = float(np.nanmean(an.melody_salience[fr][v]))
         on = an.onset_env[fr]
@@ -231,17 +270,27 @@ def transcribe_melody(an: Analysis, grid: Grid, keys: list[KeySeg], chart: list[
     pos_on = slot_onset[slot_onset > 0]
     onset_thr = max(0.12, float(np.percentile(pos_on, 85))) if len(pos_on) else 1e9
 
-    raw: list[list] = []   # [start_slot, end_slot, midi, vocal_sum]
+    def attack_at(s):
+        return slot_onset[s] >= 0.6 * onset_thr and slot_onset[s] >= slot_onset[max(0, s - 2):s].max(initial=0) * 1.5
+
+    # notes with pitch hysteresis
+    seg: list[list] = []        # [start_slot, end_slot, [pitches], vocal_sum]
     for s in range(n_slots):
-        p = slot_pitch[s]
-        if p is None:
+        pf = slot_f[s]
+        if not np.isfinite(pf):
             continue
-        reattack = slot_onset[s] >= 0.6 * onset_thr and slot_onset[s] >= slot_onset[max(0, s - 2):s].max(initial=0) * 1.5
-        if raw and raw[-1][1] == s and raw[-1][2] == p and not reattack:
-            raw[-1][1] = s + 1
-            raw[-1][3] += slot_vocal[s]
+        if seg and seg[-1][1] == s and not attack_at(s) and abs(pf - np.median(seg[-1][2])) < 0.75:
+            seg[-1][1] = s + 1
+            seg[-1][2].append(pf)
+            seg[-1][3] += slot_vocal[s]
         else:
-            raw.append([s, s + 1, p, slot_vocal[s]])
+            seg.append([s, s + 1, [pf], slot_vocal[s]])
+
+    def centre(ps):
+        k = len(ps)
+        mid = ps[k // 4: k - k // 6] if k >= 4 else ps      # skip the scoop at the start, the fall at the end
+        return int(np.round(np.median(mid)))
+    raw = [[a_, e_, centre(ps), vs] for a_, e_, ps, vs in seg]
 
     # absorb 1-slot blips (sixteenth fragments) into a neighbour
     cleaned: list[list] = []
@@ -292,24 +341,40 @@ def transcribe_melody(an: Analysis, grid: Grid, keys: list[KeySeg], chart: list[
                 merged[i][2] = p - d
                 break
 
-    # Quantize.  Each beat is notated either in straight eighths or in triplet eighths,
-    # whichever explains that beat's onsets better (triplets must clearly win).
+    # ---- rhythm: one grid per beat
     def beat_onsets(b: int) -> list[float]:
         ons = [o - b * 12 for o, *_ in merged if b * 12 - 2 <= o < b * 12 + 10]
-        # the beat grid can drift by ~1/8 beat; if a note starts near the beat, trust it as the beat
         first = min(ons, key=abs) if ons else None
-        if first is not None and abs(first) <= 2:
+        if first is not None and abs(first) <= 2:     # the beat grid can drift a little: trust a note near the beat
             ons = [x - first for x in ons]
         return ons
 
+    def swings(b: int) -> bool:
+        if feel == "triplet":
+            return True
+        if feel == "straight":
+            return False
+        return bool(swing(b // m)) if swing is not None else False
+
     def beat_grid(b: int) -> int:
         ons = beat_onsets(b)
-        if len(ons) < 2:
+        if not ons:
             return 6
-        e2 = sum(min(abs(x - g) for g in (0, 6, 12)) for x in ons)
-        e3 = sum(min(abs(x - g) for g in (0, 4, 8, 12)) for x in ons)
-        third = any(min(abs(x - 4), abs(x - 8)) <= 1 for x in ons)
-        return 4 if (third and e3 + 1.0 < 0.7 * e2) else 6
+        e = lambda g: sum(min(abs(x - q) for q in g) for x in ons)
+        e8, e16, e3 = e((0, 6, 12)), e((0, 3, 6, 9, 12)), e((0, 4, 8, 12))
+        if swings(b):
+            third = any(min(abs(x - 4), abs(x - 8)) <= 1 for x in ons)
+            return 4 if (third and e3 + 1.0 < 0.7 * e8) else 6
+        # straight: an unmistakable triplet only -- exactly three notes, evenly spaced across the
+        # beat (on it, ~1/3, ~2/3), fitting the triplet grid clearly better than 16ths
+        inb = sorted(x for x in ons if -1 <= x <= 10)
+        if (feel != "straight" and len(inb) == 3 and abs(inb[0]) <= 1 and 3 <= inb[1] <= 5 and 7 <= inb[2] <= 9
+                and 3 <= inb[2] - inb[1] <= 5 and e3 + 1.0 < e16):
+            return 4
+        # 16ths when a note clearly sits on the "e" or the "a" of the beat
+        if any(min(abs(x - 3), abs(x - 9)) + 0.5 < min(abs(x), abs(x - 6), abs(x - 12)) for x in ons):
+            return 3
+        return 6
 
     grids: dict[int, int] = {}
 
@@ -321,11 +386,11 @@ def transcribe_melody(an: Analysis, grid: Grid, keys: list[KeySeg], chart: list[
         off = first if abs(first) <= 2 else 0                # same local phase correction
         return b * 12 + int(round((o - b * 12 - off) / g)) * g
 
-    q: list[list] = []          # [start_slot, end_slot, midi, vocal]
+    q: list[list] = []          # [start_slot, end_slot, midi, vocal, original_start]
     for st, en, p, vs in merged:
         a = snap(st)
         e = max(snap(en), a + grids[int(np.floor((st + 2) / 12))])
-        rec = [a, e, p, vs / max(1, en - st)]
+        rec = [a, e, p, vs / max(1, en - st), st]
         if q and a <= q[-1][0]:
             if e - a > q[-1][1] - q[-1][0]:
                 q[-1] = rec
@@ -338,13 +403,13 @@ def transcribe_melody(an: Analysis, grid: Grid, keys: list[KeySeg], chart: list[
         if 0 < q[i + 1][0] - q[i][1] < SLOTS_PER_BEAT:
             q[i][1] = q[i + 1][0]
     final: list[Note] = []
-    for a, e, p, v in q:
+    for a, e, p, v, st in q:
         n = Note(a / SLOTS_PER_BEAT, (e - a) / SLOTS_PER_BEAT, p, v)
         prev = final[-1] if final else None
-        straight = lambda x: abs(x * 2 - round(x * 2)) < 1e-6
-        if (prev and prev.midi == n.midi and abs(prev.start + prev.dur - n.start) < 1e-6
-                and prev.dur < 1.0 and n.dur < 1.0 and straight(prev.dur) and straight(n.dur)):
-            prev.dur += n.dur              # two eighths on one pitch were really one held note
+        reattack = slot_onset[max(0, st - 1):st + 2].max(initial=0.0) >= 0.6 * onset_thr
+        if (prev and prev.midi == n.midi and abs(prev.start + prev.dur - n.start) < 1e-6 and not reattack
+                and prev.dur < 1.0 and n.dur < 1.0):
+            prev.dur += n.dur              # one held note that the tracker split
         else:
             final.append(n)
 
@@ -422,3 +487,42 @@ def gate_solo(notes: list[Note], units: list[tuple[float, float]], beats_per_bar
     solo = [n for n, s in zip(notes, is_solo) if s]
     inst = [n for n, s in zip(notes, is_solo) if not s]
     return solo, inst, sung, v
+
+
+# --------------------------------------------------------------------------
+# Rap: a voice whose syllables glide and never settle on a pitch
+# --------------------------------------------------------------------------
+def note_steadiness(an: Analysis, grid: Grid, notes: list[Note]) -> np.ndarray:
+    """Per note: share of its voiced frames within half a semitone of the note's own centre
+    (after the first fifth, where a sung note scoops).  Sung notes, vibrato included, score
+    about 0.8-1.0; rapped or spoken syllables slide through 1-3 semitones and score low."""
+    pos = grid.time_to_beat(an.frame_times)
+    out = np.full(len(notes), np.nan)
+    order = np.argsort(pos)
+    ps = pos[order]
+    for i, n in enumerate(notes):
+        a, b = np.searchsorted(ps, n.start), np.searchsorted(ps, n.start + n.dur)
+        fr = order[a:b]
+        if len(fr) < 4:
+            continue
+        x = an.melody_midi[fr]
+        voiced = np.isfinite(x)
+        if voiced.mean() < 0.3:
+            out[i] = 0.0                       # mostly unvoiced: consonants, whispered
+            continue
+        x = x[voiced][len(x[voiced]) // 5:]
+        if len(x) < 3:
+            continue
+        out[i] = float(np.mean(np.abs(x - np.median(x)) <= 0.5))
+    return out
+
+
+def rap_sections(an: Analysis, grid: Grid, notes: list[Note], spans: list[tuple[float, float]],
+                 thr: float = 0.8) -> list[bool]:
+    """Which sections (beat spans) are rapped: most of their notes are unsteady."""
+    st = note_steadiness(an, grid, notes)
+    out = []
+    for a, b in spans:
+        v = np.array([st[i] for i, n in enumerate(notes) if a <= n.start < b and np.isfinite(st[i])])
+        out.append(bool(len(v) >= 6 and np.median(v) < thr))
+    return out

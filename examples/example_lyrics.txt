@@ -1,0 +1,8 @@
+# Example lyrics file for --lyrics (one sung line per line; lines starting with # are ignored).
+# Lines like "[00:12.50] words" (.lrc) pin a line to a time in the recording.
+Streetlights humming on the avenue
+I keep on walking just to think of you
+Every window glowing gold tonight
+Every heartbeat tells me it's alright
+Hold on hold on we can run till the morning
+Hold on hold on there's a fire in the sky

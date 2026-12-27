@@ -69,6 +69,9 @@ class KeyMap:
 
     def at(self, beat: float) -> Speller:
         k = key_at(self.keys, beat)
+        for seg in self.keys:                     # the pivot chord belongs to the key it leads into
+            if seg.lead and seg.start - seg.lead - 1e-6 <= beat < seg.start - 1e-6:
+                k = seg.key
         if k not in self._sp:
             self._sp[k] = Speller(k)
         return self._sp[k]
@@ -103,19 +106,23 @@ def _clef(name: str):
 
 
 def write_musicxml(out_path: str, title: str, keys: list[KeySeg], beats_per_bar: int, bpm: float,
-                   choir: list[list[PartNote]], solo: list[PartNote], chart: list[ChordSeg],
+                   choir: list[list[PartNote]], solo: list[PartNote] | None, chart: list[ChordSeg],
                    sections: list[Section], solo_clef: str, style: str, ens: Ensemble,
-                   marks: Marks, subtitle: str = "") -> str:
+                   marks: Marks, subtitle: str = "", solo_name: str = "Solo") -> str:
+    """solo=None: no Solo staff (the top choir voice carries the tune); the tempo, chord symbols
+    and rehearsal marks then go on the top choir staff."""
     km = KeyMap(keys)
     sc = stream.Score()
     sc.metadata = metadata.Metadata()
     sc.metadata.title = title
-    sc.metadata.composer = f"A cappella arrangement for Solo + {ens.name} ({style}{', ' + subtitle if subtitle else ''})"
+    who = f"{solo_name} + {ens.name}" if solo is not None else ens.name
+    sc.metadata.composer = f"A cappella arrangement for {who} ({style}{', ' + subtitle if subtitle else ''})"
 
-    specs = [("Solo", "Solo", solo, solo_clef, None)]
+    specs = [(solo_name, solo_name, solo, solo_clef, None)] if solo is not None else []
     specs += [(v.name, v.abbr, choir[i], v.clef, i) for i, v in enumerate(ens.voices)]
 
     for name, abbr, notes, cl, vi in specs:
+        header = vi is None or (solo is None and vi == 0)
         p = stream.Part()
         p.id = name.replace(" ", "")
         ins = instrument.Vocalist()
@@ -127,7 +134,7 @@ def write_musicxml(out_path: str, title: str, keys: list[KeySeg], beats_per_bar:
             sp = km.at(ks.start)
             p.insert(_q(ks.start), m21key.Key(sp.m21.tonic.name, sp.m21.mode))
         p.insert(0, meter.TimeSignature(f"{beats_per_bar}/4"))
-        if vi is None:
+        if header:
             p.insert(0, m21tempo.MetronomeMark(text=_tempo_words(bpm), number=int(round(bpm)),
                                                referent=duration.Duration(1.0)))
             prev = None
@@ -157,8 +164,13 @@ def write_musicxml(out_path: str, title: str, keys: list[KeySeg], beats_per_bar:
                 el = note.Rest(quarterLength=ql)
             else:
                 el = note.Note(km.at(pn.start).pitch(pn.midi), quarterLength=ql)
+                if pn.rap:
+                    el.notehead = "x"                      # rapped: rhythm, not pitch
                 if pn.lyric:
-                    el.lyric = pn.lyric
+                    ly = note.Lyric(pn.lyric)
+                    if pn.syllabic:
+                        ly.syllabic = pn.syllabic
+                    el.lyrics.append(ly)
                 if pn.fermata:
                     el.expressions.append(expressions.Fermata())
                 if pn.artic == "staccato":
@@ -169,12 +181,16 @@ def write_musicxml(out_path: str, title: str, keys: list[KeySeg], beats_per_bar:
             p.insert(_q(pn.start), el)
 
         if vi is not None:
+            # section dynamics, with this voice's own ones (a softer halo) taking their place
+            own = {round(t, 4): d for v, t, d in marks.dyns if v == vi}
+            plan = {round(s.start, 4): s.dynamic for s in sections if s.texture != "rest"}
+            plan.update(own)
             last = None
-            for s in sections:
-                if s.texture == "rest" or s.dynamic == last:
+            for t in sorted(plan):
+                if plan[t] == last:
                     continue
-                p.insert(_q(s.start), dynamics.Dynamic(s.dynamic))
-                last = s.dynamic
+                p.insert(_q(t), dynamics.Dynamic(plan[t]))
+                last = plan[t]
             for v, t, text in marks.texts:
                 if v is None or v == vi:
                     te = expressions.TextExpression(text)
@@ -218,7 +234,8 @@ def write_musicxml(out_path: str, title: str, keys: list[KeySeg], beats_per_bar:
         sc.insert(0, p)
 
     if marks.perc:
-        sc.insert(0, _perc_part(marks, beats_per_bar, total=max(n.start + n.dur for n in solo)))
+        total = max(n.start + n.dur for part in ([solo] if solo else []) + list(choir) for n in part)
+        sc.insert(0, _perc_part(marks, beats_per_bar, total=total))
     sc.write("musicxml", fp=out_path)
     return out_path
 

@@ -5,7 +5,7 @@ Arrangr web app.
     python app.py            -> open http://127.0.0.1:5000
 
 Upload an MP3 (or WAV/FLAC/M4A/OGG), wait for the analysis, then preview the
-SATB + Solo score in the browser and download the MusicXML.
+a cappella score (Solo + SATB / SSAA / TTBB, or the group alone) and download the MusicXML.
 """
 import os
 import threading
@@ -50,7 +50,8 @@ def arrange():
     f.save(audio)
     base = os.path.splitext(os.path.basename(f.filename))[0]
     safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in base).strip() or "arrangement"
-    out = os.path.join(WORK, f"{job_id}_{safe}_SATB.musicxml")
+    ens = request.form.get("ensemble", "SATB")
+    out = os.path.join(WORK, f"{job_id}_{safe}_{ens}.musicxml")
 
     def num(name, cast):
         v = request.form.get(name, "").strip()
@@ -58,18 +59,27 @@ def arrange():
 
     meter = request.form.get("meter", "auto")
     opts = Options(beats_per_bar=None if meter == "auto" else int(meter),
-                   ensemble=request.form.get("ensemble", "SATB"),
+                   ensemble=ens,
+                   solo=not request.form.get("no_solo"),
                    level=request.form.get("level", "medium"),
                    feel=request.form.get("feel", "auto"),
                    vp=bool(request.form.get("vp")),
-                   style=request.form.get("style", "auto"),
+                   genre=request.form.get("genre", "auto"),
                    key_lift=request.form.get("key_lift", "auto"),
                    chord_rhythm=request.form.get("chords", "auto"),
                    transpose=num("transpose", int) or 0,
                    solo_start_seconds=num("solo_start", float),
                    solo_gating="off" if request.form.get("no_gating") else "auto",
                    title=request.form.get("title") or safe.replace("_", " ").title())
-    JOBS[job_id] = {"state": "running", "log": [], "out": out, "name": f"{safe}_SATB.musicxml"}
+    lyrics_text = (request.form.get("lyrics_text") or "").strip()
+    if request.form.get("no_lyrics"):
+        opts.lyrics = "off"
+    elif lyrics_text:
+        lp = os.path.join(WORK, job_id + "_lyrics.txt")
+        with open(lp, "w", encoding="utf-8") as fh:
+            fh.write(lyrics_text)
+        opts.lyrics = lp
+    JOBS[job_id] = {"state": "running", "log": [], "out": out, "name": f"{safe}_{ens}.musicxml"}
     threading.Thread(target=_work, args=(job_id, audio, out, opts), daemon=True).start()
     return jsonify(job=job_id)
 
@@ -136,7 +146,7 @@ PAGE = """<!doctype html>
  a.dl{display:inline-block;margin-top:12px;padding:9px 14px;background:var(--accent);color:#fff;border-radius:6px;text-decoration:none;font-weight:600}
  .empty{color:var(--muted);text-align:center;padding:60px 0}
 </style></head><body>
-<header><h1>Arrangr</h1><p>Upload a song. Get an a cappella arrangement (Solo + SATB, SSAA or TTBB) as MusicXML (opens in MuseScore, Finale, Sibelius, Dorico, Noteflight).</p></header>
+<header><h1>Arrangr</h1><p>Upload a song. Get an a cappella arrangement (Solo + SATB, SSAA or TTBB, or the group alone) as MusicXML (opens in MuseScore, Finale, Sibelius, Dorico, Noteflight).</p></header>
 <main>
  <form class="card" id="f">
   <div class="drop" id="drop">Drop an MP3 here or click to choose<input type="file" id="audio" name="audio" accept="audio/*" hidden></div>
@@ -145,16 +155,20 @@ PAGE = """<!doctype html>
    <div><label>Group</label><select name="ensemble"><option>SATB</option><option>SSAA</option><option>TTBB</option></select></div>
    <div><label>Level</label><select name="level"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="advanced">Advanced</option></select></div>
   </div>
+  <label style="font-weight:400;color:var(--ink)"><input type="checkbox" name="no_solo">No soloist (the top voice sings the tune)</label>
   <label style="font-weight:400;color:var(--ink)"><input type="checkbox" name="vp">We have a beatboxer (write a vocal-percussion part)</label>
   <label>Groove feel</label><select name="feel"><option value="auto">Detect</option><option value="straight">Straight</option><option value="triplet">Triplet (12/8, shuffle)</option></select>
+  <div class="hint">Triplets are only written where the band really swings.</div>
   <div class="row">
    <div><label>Time signature</label><select name="meter"><option value="auto">Detect</option><option value="4">4/4</option><option value="3">3/4</option></select></div>
    <div><label>Transpose (semitones)</label><input name="transpose" type="number" min="-12" max="12" value="0"></div>
   </div>
   <div class="row">
-   <div><label>Style</label><select name="style"><option value="auto">Detect</option><option value="ballad">Ballad</option><option value="pop">Pop</option><option value="upbeat">Upbeat</option><option value="waltz">Waltz</option><option value="acoustic">Acoustic</option></select></div>
+   <div><label>Genre</label><select name="genre"><option value="auto">Detect</option><option value="hiphop">Hip-hop / rap</option><option value="pop">Pop</option><option value="rock">Rock</option><option value="rnb">R&amp;B / soul</option><option value="latin">Latin</option><option value="country">Country</option><option value="edm">Electronic / EDM</option></select></div>
    <div><label>Final-chorus key change</label><select name="key_lift"><option value="auto">Auto</option><option value="off">Off</option><option value="1">Up a half step</option><option value="2">Up a whole step</option></select></div>
   </div>
+  <label>Lyrics (optional)</label><textarea name="lyrics_text" rows="4" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font:inherit" placeholder="Paste the lyrics, one sung line per line (or .lrc lines with [mm:ss] times). Leave empty to listen for them automatically (needs faster-whisper)."></textarea>
+  <label style="font-weight:400;color:var(--ink)"><input type="checkbox" name="no_lyrics">No lyrics</label>
   <label>Chord changes</label><select name="chords"><option value="auto">Follow the recording</option><option value="song">Every change, even 1-beat chords</option><option value="simple">Simplified (max 2 per bar)</option></select>
   <label>Singer enters at (seconds)</label><input name="solo_start" type="number" step="0.1" min="0" placeholder="Detect automatically">
   <div class="hint">Use this if the solo starts too early or too late.</div>
@@ -193,11 +207,16 @@ async function poll(id){
 function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
 function show(id,s){
   let h='<h2 style="margin:0 0 8px">'+esc(s.title)+'</h2><div class=facts><span><b>Key</b> '+esc(s.key)+'</span><span><b>Time</b> '+s.time_signature+
-   '</span><span><b>Tempo</b> ~'+Math.round(s.tempo_bpm)+' BPM</span><span><b>Bars</b> '+s.bars+'</span><span><b>Style</b> '+esc(s.style)+'</span><span><b>Solo</b> '+s.solo_notes+' notes, '+esc(s.solo_voice)+'</span></div>';
+   '</span><span><b>Tempo</b> ~'+Math.round(s.tempo_bpm)+' BPM</span><span><b>Bars</b> '+s.bars+'</span><span><b>Genre</b> '+esc(s.genre_name)+(s.genre_chosen_by==='detected'?' (detected)':'')+'</span><span><b>Tune</b> '+s.solo_notes+' notes, '+esc(s.solo_voice)+'</span></div>';
   if(s.key_changes.length>1) h+='<p style="margin:8px 0 0">'+s.key_changes.slice(1).map(k=>'Key change at bar '+k.bar+' to <b>'+esc(k.key)+'</b> ('+esc(k.source)+')').join('<br>')+(s.key_lift?' via '+esc(s.key_lift.pivot_chord):'')+'</p>';
-  h+='<p style="margin:8px 0 0"><b>Solo + '+esc(s.ensemble)+'</b>, '+esc(s.level)+' level</p>';
+  if(!s.key_lift && s.key_lift_skipped) h+='<p style="margin:4px 0 0;color:#666">No final-chorus lift: '+esc(s.key_lift_skipped)+'</p>';
+  (s.key_change_anchors||[]).forEach(a=>{var b=[];if(a.anchor)b.push(esc(a.anchor.voice)+' anchor on '+esc(a.anchor.note));if(a.bass_walk)b.push('bass walks into the new root');if(b.length)h+='<p style="margin:4px 0 0">Bar '+a.bar+' into '+esc(a.to)+': '+b.join(', ')+'</p>';});
+  h+='<p style="margin:8px 0 0"><b>'+(s.solo?'Solo + ':'')+esc(s.ensemble)+'</b>, '+esc(s.level)+' level</p>';
   h+='<table><tr><th>Bars</th><th>Section</th><th>Choir</th><th>Dynamic</th></tr>'+s.sections.filter(x=>x.choir!=='tacet').map(x=>
    '<tr><td>'+x.bars+'</td><td>'+esc(x.label)+(x.note?' <i style="color:var(--muted)">('+esc(x.note)+')</i>':'')+'</td><td>'+esc(x.choir)+' ("'+esc(x.vowel)+'"), '+esc(x.bass)+(x.feel==='triplet'?', triplet feel':'')+'</td><td><i>'+x.dynamic+'</i></td></tr>').join('')+'</table>';
+  if(s.lyrics&&s.lyrics.source) h+='<p style="margin:8px 0 0"><b>Lyrics</b> from '+esc(s.lyrics.source)+'</p>';
+  else if(s.lyrics&&s.lyrics.hint) h+='<p class=hint>No lyrics: '+esc(s.lyrics.hint)+' to have them written under the solo.</p>';
+  if(s.rap_sections&&s.rap_sections.length) h+='<p style="margin:8px 0 0"><b>Rap</b> (written as rhythm, x noteheads): bars '+esc(s.rap_sections.join(', '))+'</p>';
   if(s.ear_candy.length) h+='<p style="margin:12px 0 0"><b>Ear candy</b><br>'+s.ear_candy.map(c=>'bar '+c.bar+': '+esc(c.what)).join('<br>')+'</p>';
   h+='<div class=chords>'+s.chords_by_bar.map((c,i)=>'<span>'+(i+1)+' '+esc(c)+'</span>').join('')+'</div>';
   h+='<a class=dl href="/api/file/'+id+'?download=1">Download MusicXML</a>';

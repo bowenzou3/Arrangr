@@ -6,7 +6,8 @@ line ("Dm") wherever the recording has a rhythmic low end, the upper voices copy
 comping rhythm ("Doo", "Bah"), sustain pads ("Oo"), hum, or join the tune in the chorus.
 
 What happens where depends on the situation:
-  * style (ballad / pop / upbeat / waltz / acoustic) and section role (PROFILES)
+  * genre (hip-hop / pop / rock / R&B / Latin / country / EDM), the song's feel (band, ballad,
+    unplugged, waltz) and section role (PROFILES)
   * how loud each section is in the recording (dynamics move up or down a step)
   * whether the band plays straight or in triplets (doo-wop triplets in a 12/8 ballad)
   * whether the recording has drums (bass line rhythmic or sustained)
@@ -19,7 +20,7 @@ Part-writing (dynamic programming over every SATB/SSAA/TTBB voicing):
   loud sections sit higher in each voice's range, soft ones lower.
 
 Ear candy (each one checks the music before it fires, and is logged):
-  triplet "ba-da-da" fills into choruses, echoes of the soloist's phrase endings, bell-chord
+  pickup fills into choruses (16ths or eighths; triplets only where the band swings), echoes of the soloist's phrase endings, bell-chord
   entrances, a breakdown before the final chorus, 4-3 suspensions, an add9 final chord,
   moving inner voices, swells, bass walk-ups, staccato / accents in grooves.
 """
@@ -32,6 +33,7 @@ import numpy as np
 
 from .analysis import Chord, Key
 from .ensemble import Ensemble
+from .genres import Style
 from .structure import Part
 from .transcribe import ChordSeg, Grid, KeySeg, Note, chord_at, key_at
 
@@ -40,31 +42,65 @@ DYN = ["pp", "p", "mp", "mf", "f", "ff"]
 # role -> (texture, dynamic, syllable).  Syllables imitate instruments:
 #   pads "Oo / Ah / Mm", synth plucks "Dn", brass-ish hits "Bah", snare stabs "Ka" (bass: Bm/Dm/Dn/Du)
 PROFILES = {
-    "ballad": {
-        "intro": ("pad", "p", "Oo"), "verse1": ("hum", "p", "Mm"), "verse": ("pad", "mp", "Oo"),
-        "prechorus": ("swell", "mp", "Ah"), "chorus1": ("melody", "mf", "Ah"), "chorus": ("melody", "f", "Ah"),
-        "final": ("melody", "f", "Ah"), "bridge": ("hum", "mp", "Mm"), "interlude": ("pad", "mp", "Oo"),
-        "outro": ("hum", "p", "Mm")},
     "pop": {
         "intro": ("pad", "mp", "Oo"), "verse1": ("pad", "mp", "Oo"), "verse": ("groove", "mf", "Dn"),
         "prechorus": ("swell", "mf", "Ah"), "chorus1": ("popchorus", "f", "Ah"), "chorus": ("popchorus", "f", "Ah"),
         "final": ("popchorus", "ff", "Ah"), "bridge": ("pad", "mp", "Oo"), "interlude": ("groove", "mf", "Dn"),
         "outro": ("pad", "p", "Oo")},
-    "upbeat": {
-        "intro": ("groove", "mf", "Bah"), "verse1": ("groove", "mp", "Dn"), "verse": ("groove", "mf", "Dn"),
-        "prechorus": ("swell", "f", "Ah"), "chorus1": ("popchorus", "f", "Oh"), "chorus": ("popchorus", "f", "Oh"),
-        "final": ("popchorus", "ff", "Oh"), "bridge": ("pad", "mf", "Ah"), "interlude": ("groove", "f", "Bah"),
-        "outro": ("groove", "mf", "Bah")},
-    "waltz": {
-        "intro": ("waltz", "p", "Loo"), "verse1": ("pad", "mp", "Oo"), "verse": ("waltz", "mp", "Loo"),
-        "prechorus": ("pad", "mf", "Ah"), "chorus1": ("melody", "mf", "Ah"), "chorus": ("melody", "f", "Ah"),
-        "final": ("melody", "f", "Ah"), "bridge": ("pad", "mp", "Oo"), "interlude": ("waltz", "mp", "Loo"),
+    # rap verses: low hums over a heavy "808" bass; the hook is the chorus
+    "hiphop": {
+        "intro": ("hum", "mp", "Mm"), "verse1": ("hum", "mp", "Mm"), "verse": ("groove", "mf", "Dn"),
+        "prechorus": ("swell", "mf", "Ah"), "chorus1": ("popchorus", "f", "Oh"), "chorus": ("popchorus", "f", "Oh"),
+        "final": ("popchorus", "ff", "Oh"), "bridge": ("hum", "mp", "Mm"), "interlude": ("groove", "mf", "Dn"),
+        "outro": ("hum", "p", "Mm")},
+    # driving guitar chugs ("Dah"), big open choruses, plain triads (no colour tones)
+    "rock": {
+        "intro": ("groove", "mf", "Dah"), "verse1": ("groove", "mf", "Dah"), "verse": ("groove", "mf", "Dah"),
+        "prechorus": ("swell", "f", "Ah"), "chorus1": ("melody", "f", "Ah"), "chorus": ("melody", "f", "Ah"),
+        "final": ("melody", "ff", "Ah"), "bridge": ("pad", "mf", "Ah"), "interlude": ("groove", "f", "Dah"),
+        "outro": ("groove", "f", "Dah")},
+    # warm pads with colour tones, "Doo" grooves, hums
+    "rnb": {
+        "intro": ("hum", "p", "Mm"), "verse1": ("pad", "mp", "Oo"), "verse": ("groove", "mp", "Doo"),
+        "prechorus": ("swell", "mp", "Oo"), "chorus1": ("melody", "mf", "Ah"), "chorus": ("melody", "f", "Ah"),
+        "final": ("melody", "f", "Ah"), "bridge": ("hum", "mp", "Mm"), "interlude": ("pad", "mp", "Oo"),
+        "outro": ("hum", "p", "Mm")},
+    # syncopated "Pa" stabs on the band's pattern; dembow stabs in the chorus
+    "latin": {
+        "intro": ("groove", "mf", "Pa"), "verse1": ("groove", "mp", "Pa"), "verse": ("groove", "mf", "Pa"),
+        "prechorus": ("swell", "mf", "Ah"), "chorus1": ("popchorus", "f", "Ah"), "chorus": ("popchorus", "f", "Ah"),
+        "final": ("popchorus", "ff", "Ah"), "bridge": ("pad", "mp", "Oo"), "interlude": ("groove", "f", "Pa"),
+        "outro": ("groove", "mf", "Pa")},
+    # boom-chick: bass on 1 and 3 (root / fifth), chords on 2 and 4
+    "country": {
+        "intro": ("pad", "mp", "Oo"), "verse1": ("boomchick", "mp", "Dah"), "verse": ("boomchick", "mf", "Dah"),
+        "prechorus": ("pad", "mf", "Ah"), "chorus1": ("melody", "f", "Ah"), "chorus": ("melody", "f", "Ah"),
+        "final": ("melody", "ff", "Ah"), "bridge": ("pad", "mp", "Oo"), "interlude": ("boomchick", "mf", "Dah"),
         "outro": ("pad", "p", "Oo")},
+    # synth plucks ("Dt"), build-ups that swell, four-on-the-floor drops
+    "edm": {
+        "intro": ("pad", "mp", "Oo"), "verse1": ("groove", "mp", "Dt"), "verse": ("groove", "mf", "Dt"),
+        "prechorus": ("swell", "mf", "Ah"), "chorus1": ("popchorus", "f", "Ah"), "chorus": ("popchorus", "f", "Ah"),
+        "final": ("popchorus", "ff", "Ah"), "bridge": ("pad", "mp", "Oo"), "interlude": ("groove", "f", "Dt"),
+        "outro": ("pad", "p", "Oo")},
+    # no drums, slow (any genre)
+    "ballad": {
+        "intro": ("pad", "p", "Oo"), "verse1": ("hum", "p", "Mm"), "verse": ("pad", "mp", "Oo"),
+        "prechorus": ("swell", "mp", "Ah"), "chorus1": ("melody", "mf", "Ah"), "chorus": ("melody", "f", "Ah"),
+        "final": ("melody", "f", "Ah"), "bridge": ("hum", "mp", "Mm"), "interlude": ("pad", "mp", "Oo"),
+        "outro": ("hum", "p", "Mm")},
+    # no drums, moving (strummed guitar / piano)
     "acoustic": {
         "intro": ("hum", "p", "Mm"), "verse1": ("hum", "p", "Mm"), "verse": ("pad", "mp", "Oo"),
         "prechorus": ("swell", "mf", "Oo"), "chorus1": ("melody", "mf", "Ah"), "chorus": ("melody", "mf", "Ah"),
         "final": ("melody", "f", "Ah"), "bridge": ("hum", "mp", "Mm"), "interlude": ("pad", "mp", "Oo"),
         "outro": ("hum", "p", "Mm")},
+    # 3/4
+    "waltz": {
+        "intro": ("waltz", "p", "Loo"), "verse1": ("pad", "mp", "Oo"), "verse": ("waltz", "mp", "Loo"),
+        "prechorus": ("pad", "mf", "Ah"), "chorus1": ("melody", "mf", "Ah"), "chorus": ("melody", "f", "Ah"),
+        "final": ("melody", "f", "Ah"), "bridge": ("pad", "mp", "Oo"), "interlude": ("waltz", "mp", "Loo"),
+        "outro": ("pad", "p", "Oo")},
 }
 # texture a long section moves to for its second 8 bars ("change the texture every eight bars")
 NEXT_TEXTURE = {"hum": ("pad", "Oo"), "pad": ("groove", "Dn"), "groove": ("pulse", "Ah")}
@@ -79,12 +115,20 @@ LEVELS = {
                             "cadence_sus", "final9", "swell", "articulation", "neighbor", "riser", "stoptime",
                             "body_perc", "texture8"}),
 }
-SHORT = {"Doo", "Bah", "Dah", "Loo", "Dm", "Bm", "Dn", "Du", "Ka", "Dt"}
-LIFT_STYLES = {"pop", "ballad", "upbeat"}
+SHORT = {"Doo", "Bah", "Dah", "Loo", "Dm", "Bm", "Dn", "Du", "Ka", "Dt", "Pa", "Bum", "Dum", "Chk", "Bap", "Dat",
+         "Di", "ga", "Du", "Zzz"}
+# Syllables imitate the instrument's envelope (attack, sustain, cutoff):
+#   bass   Bum (punchy electric downbeat) / Dm, Dum (steady, round) / Dn (syncopated staccato) /
+#          Doo (sustained, legato roots)
+#   inner  Chk (strummed chick) / Bap (brass stab) / Dn (pluck) / Doo (rounder comping) /
+#          Di-ga (fast 16ths: alternating tongue positions) / Zzz (buzzing synth build)
+#   pads   Oo / Oh (verses), Ah (choruses; darker "Oh" in low voices), Mm (intros, outros)
+RHYTHMIC = ("groove", "waltz", "pulse", "popchorus", "boomchick")
 TUNE_TEXTURES = ("melody", "popchorus")
 TEXTURE_WORDS = {"pad": "sustained chords", "hum": "hum (lower voices)", "pulse": "rhythmic chords",
                  "groove": "band's rhythm", "waltz": "oom-pah-pah", "melody": "sings the tune",
-                 "popchorus": "tune + backbeat stabs", "swell": "side-chain swells", "rest": "tacet"}
+                 "popchorus": "tune + backbeat stabs", "swell": "side-chain swells", "rest": "tacet",
+                 "boomchick": "boom-chick (bass 1 & 3, chords 2 & 4)"}
 
 
 @dataclass
@@ -110,6 +154,13 @@ class Section:
     note: str = ""
     number: int = 1
     vp: bool = False                                 # vocal percussion plays here
+    tune_top: bool = False                           # no soloist: the top voice sings the tune here
+    genre: str = "pop"
+    chord_sus: float = 0.5                           # the band's chords: 0 = stabs/plucks .. 1 = pads
+    bass_sus: float = 0.5                            # the bass: 0 = punchy/short .. 1 = held
+    cap: float | None = None                         # longest a rhythmic upper note may ring (beats)
+    stabs: tuple = (1.0, 3.0)                        # popchorus: where the middle voices play "snare"
+    top: str = ""                                    # with a soloist: halo | below | stabs | double | pad
 
     @property
     def dyn_idx(self) -> int:
@@ -117,6 +168,11 @@ class Section:
 
     def hits_for_bar(self, k: int) -> list:
         return self.spice if (self.spice_every and self.spice and (k + 1) % self.spice_every == 0) else self.hits
+
+
+def carries_tune(sec) -> bool:
+    """Does the top choir voice sing the song's tune in this section?"""
+    return bool(sec.line) and (sec.texture in TUNE_TEXTURES or sec.tune_top)
 
 
 @dataclass
@@ -144,6 +200,8 @@ class PartNote:
     lyric: str | None = None
     fermata: bool = False
     artic: str | None = None         # staccato | accent
+    syllabic: str | None = None      # lyrics: single | begin | middle | end
+    rap: bool = False                # rhythm only (x notehead)
 
 
 @dataclass
@@ -172,13 +230,15 @@ def _shift_dyn(d: str, k: int) -> str:
     return DYN[int(np.clip(DYN.index(d) + k, 1, len(DYN) - 1))]
 
 
-def plan_sections(parts: list[Part], style: str, level: str, grid: Grid, solo: list[Note],
-                  inst: list[Note], hooks: dict, vp: bool = False) -> list[Section]:
+def plan_sections(parts: list[Part], style: Style, level: str, grid: Grid, solo: list[Note],
+                  inst: list[Note], hooks: dict, vp: bool = False, tune_top: bool = False,
+                  solo_present: bool = False) -> list[Section]:
     """hooks: feel(a,b) -> 'straight'|'triplet', hits(a,b,source,feel) -> [beats],
-              drums(a,b) -> bool"""
+              drums(a,b) -> bool
+    tune_top: there is no soloist, so the top voice carries the tune in every sung section."""
     m = grid.beats_per_bar
     cfg = LEVELS[level]
-    prof = PROFILES[style]
+    prof = PROFILES[style.profile]
     sung_e = [p.energy for p in parts if p.sung]
     e_mu, e_sd = (np.mean(sung_e), np.std(sung_e) + 1.0) if sung_e else (0.0, 1.0)
     out: list[Section] = []
@@ -191,7 +251,7 @@ def plan_sections(parts: list[Part], style: str, level: str, grid: Grid, solo: l
         if not p.sung:              # a cappella: the group sings the band's hook where nobody sings
             li = [n for n in inst if a <= n.start < b]
             if sum(n.dur for n in li) >= 0.4 * (b - a):
-                tex, line, vowel = "melody", li, ("Doo" if style in ("pop", "upbeat") else "Oo")
+                tex, line, vowel = "melody", li, ("Doo" if style.punchy else "Oo")
                 note = "choir sings the instrumental hook"
         if tex in TUNE_TEXTURES and not line:
             line = [n for n in solo if a <= n.start < b]
@@ -201,15 +261,42 @@ def plan_sections(parts: list[Part], style: str, level: str, grid: Grid, solo: l
             tex = "melody"          # with a beatboxer (or for beginners) the voices don't play snare
         if tex == "waltz" and m != 3:
             tex = "groove"
+        if tex == "boomchick" and m != 4:
+            tex = "waltz" if m == 3 else "groove"
+        if m == 3 and tex in ("groove", "pulse"):
+            tex = "waltz"
         if tex == "swell" and level == "easy":
             tex = "pad"
-        if style == "ballad" and feel == "triplet" and role_key(p) == "verse" and level != "easy":
+        if style.doowop and feel == "triplet" and role_key(p) == "verse" and level != "easy":
             tex, vowel = "groove", "Doo"
             note = "doo-wop backing (the band plays in triplets)"
+        top = ""
+        if solo_present and tex in TUNE_TEXTURES and line and not note:
+            # the soloist owns the tune: the top voice doubles it only on the biggest hook (the
+            # final chorus); elsewhere it floats a halo above, harmonizes below, or joins the stabs
+            if p.final and level != "easy":
+                top = "double"
+                note = "top voice doubles the solo: the big final hook"
+            else:
+                line = []
+                if tex == "popchorus":
+                    top = "stabs"
+                else:
+                    tex, top = "pad", "halo"
         if p.sung and sung_e:       # loudness of this section in the recording nudges the dynamic
             z = (p.energy - e_mu) / e_sd
             dyn = _shift_dyn(dyn, 1 if z > 1.0 else -1 if z < -1.2 else 0)
         drums = hooks["drums"](p.start_bar, p.end_bar)
+        if getattr(p, "rap", False):            # nobody can sing a rapped line: groove under the rapper
+            line = []
+            if tex in TUNE_TEXTURES or tex == "swell":
+                tex, vowel = ("groove", "Dn") if drums else ("hum", "Mm")
+            prev_p = parts[parts.index(p) - 1] if parts.index(p) > 0 else None
+            note = "" if (prev_p is not None and getattr(prev_p, "rap", False)) else "rap verse: the group backs the rapper"
+        if tune_top and p.sung and not line and not getattr(p, "rap", False):
+            line = [n for n in solo if a <= n.start < b]
+            if tex == "hum" and line:
+                tex, vowel = "pad", "Oo"         # the top voice sings, so the others can't just hum
 
         # "change the texture every eight bars": a long section moves on halfway
         halves = [(a, b, tex, vowel, dyn, note)]
@@ -232,47 +319,99 @@ def plan_sections(parts: list[Part], style: str, level: str, grid: Grid, solo: l
                 if level == "easy":
                     sec.hits = [h for h in sec.hits if abs(h - round(h)) < 1e-6][:2] or [0.0]
                     sec.spice_every = 0
-            if htex in ("groove", "pulse", "popchorus") or (drums and htex in TUNE_TEXTURES + ("pad",)
-                                                             and style in ("pop", "upbeat")):
+            if htex in ("groove", "pulse", "popchorus", "boomchick") or (drums and htex in TUNE_TEXTURES + ("pad",)
+                                                                          and style.band_bass):
                 sec.bass_mode = "groove"
                 sec.bass_hits = hooks["hits"](sb0, sb1, "low", "straight")
-                if htex == "popchorus":
+                if htex == "popchorus" and style.genre != "hiphop":
                     sec.bass_hits = [0.0, 1.0, 2.0, 3.0]          # four on the floor: bass = kick drum
                 if level == "easy":
                     sec.bass_hits = [0.0, m / 2] if m == 4 else [0.0]
+            sec.stabs = style.stab_beats
             if htex == "swell":
                 sec.bass_mode = "sustain"                           # long resonant bass under the swells
-            sec.color = cfg["color"] and htex in ("pad", "hum", "melody", "pulse", "swell") and style != "upbeat"
+            sec.genre = style.genre
+            if "envelope" in hooks:
+                sec.chord_sus, sec.bass_sus = hooks["envelope"](sb0, sb1)
+            _envelope_syllables(sec, style)
+            sec.color = cfg["color"] and htex in ("pad", "hum", "melody", "pulse", "swell") and style.color
             sec.vp = vp and drums and htex not in ("hum",)
+            sec.tune_top = tune_top and bool(sec.line) and htex not in TUNE_TEXTURES
+            sec.top = top if htex in TUNE_TEXTURES + ("pad",) else ""
             out.append(sec)
     return out
+
+
+def _envelope_syllables(sec: Section, style: Style) -> None:
+    """Pick the upper voices' syllable and note length from the band's envelope in this section."""
+    cs = sec.chord_sus
+    loud = sec.dyn_idx >= DYN.index("f")
+    if sec.texture == "boomchick":
+        sec.vowel, sec.cap = "Chk", 0.5                    # the guitar's chick on 2 and 4
+    elif sec.texture == "swell" and style.genre in ("edm", "hiphop"):
+        sec.vowel = "Zzz"                                  # buzzing synth build
+    elif sec.texture in ("groove", "pulse") and sec.vowel not in ("Pa", "Dah", "Loo"):
+        if cs < 0.3:                                       # stabs and plucks: instant cutoff
+            sec.vowel, sec.cap = ("Bap", 0.5) if loud else ("Dn", 0.5)
+        elif cs < 0.6:                                     # a rounder comping instrument
+            sec.vowel, sec.cap = "Doo", 1.0
+        else:                                              # sustained keys / pads: let it ring
+            sec.vowel, sec.cap = "Doo", 2.0
+    elif sec.texture in ("groove", "pulse"):
+        sec.cap = 0.5 if cs < 0.3 else 1.0
 
 
 # =============================================================================
 # Key lift: the arranger's "final chorus up a step"
 # =============================================================================
 def apply_key_lift(sections: list[Section], chart: list[ChordSeg], solo: list[Note], inst: list[Note],
-                   keys: list[KeySeg], grid: Grid, style: str, mode: str, solo_ceiling: int):
+                   keys: list[KeySeg], grid: Grid, style: Style, mode: str, solo_ceiling: int,
+                   tune_range: tuple[int, int] | None = None, why: dict | None = None):
+    why = why if why is not None else {}
     if mode == "off":
+        why["reason"] = "turned off"
         return None
     final = next((s for s in sections if s.role == "chorus" and s.final), None)
     n_ch = len({s.title for s in sections if s.role == "chorus"})
     if final is None or n_ch < 2 or final.start < 8 * grid.beats_per_bar:
+        why["reason"] = "no repeated chorus to lift into"
         return None
     if mode == "auto":
-        if style not in LIFT_STYLES:
+        # one well-earned lift, or none: a modulation only pays off if the song hasn't already
+        # spent it, and every extra one is another new key the group must find with no piano
+        if not style.lift:
+            why["reason"] = "not idiomatic for this genre"
             return None
         first_chorus = min(s.start for s in sections if s.role == "chorus")
         if any(k.start > first_chorus for k in keys[1:]):      # the song already modulates late on
+            why["reason"] = "the recording already changes key; one lift is enough"
+            return None
+        if len(keys) >= 3:                                    # two changes already: cap reached
+            why["reason"] = "the recording already changes key twice"
             return None
     L = final.start
     later = [n.midi for n in solo if n.start >= L]
     amount = None
     for a in ([int(mode)] if mode in ("1", "2") else [2, 1]):
-        if not later or max(later) + a <= solo_ceiling or mode in ("1", "2"):
+        if mode in ("1", "2") or not later:
             amount = a
             break
+        ps = sorted(p + a for p in later)
+        med = ps[len(ps) // 2]
+        if tune_range is None:
+            # the soloist: the peak must fit, and the line must not *live* up there (tired by the end)
+            if ps[-1] <= solo_ceiling and med <= solo_ceiling - 7:
+                amount = a
+                break
+        else:
+            # no soloist: the top voice sings the tune, in whatever octave suits it best
+            lo, hi = tune_range
+            if any(all(lo <= p + k <= hi for p in ps) and med + k <= hi - 5 for k in (-24, -12, 0, 12, 24)):
+                amount = a
+                break
     if amount is None:
+        why["reason"] = ("the final chorus already sits high for the soloist; a lift would tire them"
+                         if tune_range is None else "the tune would sit too high for the top voice")
         return None
     new_chart: list[ChordSeg] = []
     for s in chart:
@@ -290,8 +429,8 @@ def apply_key_lift(sections: list[Section], chart: list[ChordSeg], solo: list[No
     old_key = key_at(keys, L)
     new_key = Key((old_key.tonic + amount) % 12, old_key.mode)
     later_keys = [KeySeg(k.start, Key((k.key.tonic + amount) % 12, k.key.mode)) for k in keys if k.start > L]
-    keys[:] = [k for k in keys if k.start < L] + [KeySeg(L, new_key, lifted=True)] + later_keys
     piv = 2 if grid.beats_per_bar == 4 else grid.beats_per_bar
+    keys[:] = [k for k in keys if k.start < L] + [KeySeg(L, new_key, lifted=True, lead=piv)] + later_keys
     pv = Chord((new_key.tonic + 7) % 12, "7")
     cut = [s for s in new_chart if s.end <= L - piv or s.start >= L]
     cut += [ChordSeg(s.start, L - piv, s.chord) for s in new_chart if s.start < L - piv < s.end]
@@ -354,7 +493,10 @@ def build_events(sections: list[Section], chart: list[ChordSeg], keys: list[KeyS
             upper |= {_r(b0 + j) for b0 in bars for j in range(1, m)}
             bass |= {_r(b0) for b0 in bars} | starts
         elif sec.texture == "popchorus":              # middle voices = the snare: stabs on 2 and 4
+            upper |= {_r(b0 + j) for b0 in bars for j in sec.stabs if j < m}
+        elif sec.texture == "boomchick":              # bass on 1 and 3, chords on 2 and 4
             upper |= {_r(b0 + j) for b0 in bars for j in (1, 3)}
+            bass |= {_r(b0 + j) for b0 in bars for j in (0, 2)} | starts
         else:  # melody
             shift = top_octave(sec.line, ens) if sec.line else 0
             upper |= starts
@@ -362,7 +504,12 @@ def build_events(sections: list[Section], chart: list[ChordSeg], keys: list[KeyS
                 ch = chord_at(chart, n.start)
                 if n.dur >= 1.0 and ((n.midi + shift) % 12) in ch.pcs():
                     upper.add(_r(n.start))
-        if sec.texture != "waltz":
+        if sec.tune_top and sec.line:                  # no soloist: re-voice under the tune's long notes
+            shift = top_octave(sec.line, ens)
+            for n in sec.line:
+                if n.dur >= 1.0 and ((n.midi + shift) % 12) in chord_at(chart, n.start).pcs():
+                    upper.add(_r(n.start))
+        if sec.texture not in ("waltz", "boomchick"):
             if sec.bass_mode == "groove":
                 bass |= starts | {_r(b0 + h) for b0 in bars for h in sec.bass_hits}
             else:
@@ -370,7 +517,7 @@ def build_events(sections: list[Section], chart: list[ChordSeg], keys: list[KeyS
         times = sorted(t for t in upper | bass if sec.start <= t < sec.end)
         up_sorted = sorted(t for t in upper if sec.start <= t < sec.end)
         line = []
-        if sec.texture in TUNE_TEXTURES:
+        if carries_tune(sec):
             shift = top_octave(sec.line, ens) if sec.line else 0
             line = [(n.start, n.start + n.dur, n.midi + shift) for n in sec.line]
         for i, t in enumerate(times):
@@ -381,7 +528,7 @@ def build_events(sections: list[Section], chart: list[ChordSeg], keys: list[KeyS
             nxt = min(nxt, seg[1])
             if nxt - t <= 1e-6:
                 continue
-            u = t in upper or (t in starts and sec.texture not in ("waltz", "popchorus"))
+            u = t in upper or (t in starts and sec.texture not in ("waltz", "popchorus", "boomchick"))
             b = t in bass or t in starts
             top_on = u and sec.texture != "hum"
             ev = Event(t, nxt, seg[2], sec.index, sec.texture, key_at(keys, t),
@@ -641,28 +788,41 @@ def events_to_parts(events: list[Event], sections: list[Section], total: float, 
         act = [e for e in events if e.mask[vi] and e.pitches is not None]
         for k, e in enumerate(act):
             sec = secs[e.section]
-            if vi == 0 and sec.texture in TUNE_TEXTURES:
+            if vi == 0 and carries_tune(sec):
                 continue                                   # the top voice carries the tune (below)
             nxt = act[k + 1].start if k + 1 < len(act) and act[k + 1].section == e.section else sec.end
             length = nxt - e.start
             pos = round(((e.start - sec.start) % grid_m) * 12) / 12
+            on_beat = abs(pos - round(pos)) < 1e-6
             if vi == 3 and sec.bass_mode == "groove":
-                # bass guitar attacks: heavy on the downbeat, round on beats, a pluck off the beat
-                syl = "Bm" if pos == 0 else ("Du" if sec.texture == "popchorus" else
-                                             "Dm" if abs(pos - round(pos)) < 1e-6 else "Dn")
+                # the bass guitar's envelope: a punchy electric "Bum" on the downbeat (pop / rock /
+                # R&B / country), round "Dum" / "Dm" on the beats, a staccato "Dn" off the beat
+                punchy = sec.bass_sus < 0.6 and sec.genre in ("pop", "rock", "rnb", "country")
+                if pos == 0:
+                    syl = "Bum" if punchy else "Dum"
+                else:
+                    syl = "Dm" if on_beat else "Dn"
+            elif vi == 3 and sec.texture not in ("hum",) and sec.vowel not in ("Mm",):
+                syl = "Doo"                                 # sustained bass: legato roots
             elif sec.texture == "popchorus" and vi in (1, 2):
                 syl = "Ka"                                  # the snare
             else:
                 syl = sec.vowel
-            short = (syl in SHORT and sec.texture in ("groove", "waltz", "pulse", "popchorus")) or \
+            if syl in ("Ah", "Eh") and e.pitches[vi] < 57:
+                syl = "Oh"                                  # darker vowel low in the chord
+            short = (syl in SHORT and sec.texture in RHYTHMIC and not (vi == 3 and syl == "Doo")) or \
                     (vi == 3 and sec.bass_mode == "groove")
             artic = None
-            cap = 0.5 if syl in ("Ka", "Dn", "Dt") else 1.0      # stabs and plucks: short, with air
+            cap = 0.5 if syl in ("Ka", "Dn", "Dt", "Pa", "Bap", "Chk") else 1.0  # stabs, plucks: short, with air
+            if vi < 3 and sec.cap is not None and syl not in ("Ka",):
+                cap = sec.cap                               # how long the band's chords ring
+            if vi == 3 and sec.bass_mode == "groove" and sec.bass_sus >= 0.6:
+                cap = 2.0                                   # held bass notes ring
             if short and length > cap + 1e-6:
                 length = cap                               # a hit, then air ("rests are rhythmic weapons")
             if short and "articulation" in cfg["candy"] and length <= 1.0 + 1e-6:
                 offbeat_punch = sec.texture == "groove" and grid_m == 4 and pos in (1.5, 3.5)
-                artic = ("accent" if syl in ("Bah", "Ka") or offbeat_punch
+                artic = ("accent" if syl in ("Bah", "Ka", "Pa", "Bap", "Bum") or offbeat_punch
                          else "staccato" if length <= 0.5 + 1e-6 else None)
             pitch = e.pitches[vi]
             if (notes and not short and notes[-1].midi == pitch and notes[-1].artic is None
@@ -677,15 +837,20 @@ def events_to_parts(events: list[Event], sections: list[Section], total: float, 
             notes.append(pn)
     # the tune in the top voice
     for sec in sections:
-        if sec.texture not in TUNE_TEXTURES:
+        if not carries_tune(sec):
             continue
         shift = top_octave(sec.line, ens)
         v0 = ens.voices[0]
+        syl = sec.vowel if sec.texture in TUNE_TEXTURES else "Loo"     # no soloist: the lead sings "loo"
+        has_words = any(n.lyric for n in sec.line)
         for n in sec.line:
             p = n.midi + shift
             if v0.lo <= p <= v0.hi:
                 pn = PartNote(n.start, min(n.dur, sec.end - n.start), p)
-                pn._sec, pn._syl = sec.index, sec.vowel
+                pn._sec, pn._syl = sec.index, syl
+                if has_words and sec.tune_top:            # no soloist: the top voice sings the words
+                    pn.lyric, pn.syllabic = n.lyric, n.syllabic
+                    pn._resume = n.lyric is None
                 parts[0].append(pn)
     return [_fill(sorted(p, key=lambda x: x.start), total) for p in parts]
 
@@ -783,7 +948,9 @@ def _sonority(parts, t):
 # =============================================================================
 def ear_candy(parts: list[list[PartNote]], sections: list[Section], chart: list[ChordSeg],
               keys: list[KeySeg], solo: list[Note], ens: Ensemble, grid: Grid, level: str,
-              style: str, lift: dict | None, vp: bool = False) -> Marks:
+              style: Style, lift: dict | None, vp: bool = False, solo_present: bool = True) -> Marks:
+    """solo_present=False: the top voice carries the song's tune, so no effect may cut or
+    rewrite it (breakdowns, stop-time, fills, risers, echoes and swells leave voice 1 alone)."""
     cfg = LEVELS[level]
     c = cfg["candy"]
     marks = Marks()
@@ -797,28 +964,37 @@ def ear_candy(parts: list[list[PartNote]], sections: list[Section], chart: list[
     final = next((s for s in sections if s.role == "chorus" and s.final), None)
     windows = {"breakdown": [], "stop": []}            # where the percussion must change too
 
+    def tune_at(t) -> bool:                            # the top voice is the only one singing the tune here
+        if solo_present:
+            return False
+        sec = next((x for x in sections if x.start - 1e-6 <= t < x.end - 1e-6), None)
+        return sec is not None and carries_tune(sec)
+
+    def free(voices, t):                               # voices an effect may rewrite at time t
+        return [i for i in voices if not (i == 0 and tune_at(t))]
+
     # ---- breakdown before the final chorus: bass (+ soloist + snaps) alone, then everyone slams back
-    if "breakdown" in c and final is not None and style in ("pop", "upbeat", "ballad"):
+    if "breakdown" in c and final is not None and style.breakdown:
         prev = next((s for s in sections if abs(s.end - final.start) < 1e-6), None)
         if prev is not None and prev.sung and final.start - m >= prev.start + m:
             piv = (2 if m == 4 else m) if lift else 1
             a, b = final.start - m, final.start - piv
-            for i in range(3):
+            for i in free(range(3), a):
                 parts[i] = _replace(parts[i], a, b, [])
             marks.texts.append((None, a, "subito p"))
             marks.hairpins.append((None, b, final.start, "<"))
             windows["breakdown"].append((a, final.start))
             marks.candy.append((a, "breakdown: everyone drops out but the bass" +
-                                (" and hi-hats" if vp else " (and snaps)" if style != "ballad" else "") +
+                                (" and hi-hats" if vp else " (and snaps)" if style.punchy else "") +
                                 ", then the full group slams back in" +
                                 (" on the pivot chord" if lift else "")))
 
     # ---- stop-time: the group cuts out on beat 1 of a chorus's last bar, the soloist hangs in the air
-    if "stoptime" in c and style in ("pop", "upbeat"):
+    if "stoptime" in c and style.punchy:
         for s, s2 in zip(sections, sections[1:]):
             if s.role == "chorus" and not s.final and s2.role != "chorus" and s.end - s.start >= 2 * m:
                 a = s.end - m
-                for i in range(4):
+                for i in free(range(4), a):
                     n = _at(parts[i], a)
                     if n is None or n.midi is None:
                         parts[i] = _replace(parts[i], a, s.end, [])
@@ -831,27 +1007,29 @@ def ear_candy(parts: list[list[PartNote]], sections: list[Section], chart: list[
                 marks.candy.append((a, f"stop-time at the end of {s.title}"))
                 break                                   # once is a moment; every chorus is a habit
 
-    # ---- transitions into choruses: each gets ONE device, so triplets stay a spice
+    # ---- transitions into choruses: each gets ONE device, varied through the song.  The "spice"
+    # device is a 16th-note pickup in straight songs; a triplet pickup ONLY where the band swings.
     def plan_device(s):
         prev = next((x for x in sections if abs(x.end - s.start) < 1e-6), None)
         if prev is None or any(a <= s.start - 0.5 < b for a, b in windows["stop"]):
             return None
+        swing = s.feel == "triplet" or prev.feel == "triplet"
+        spice = "triplet" if swing else ("sixteenths" if style.punchy else "eighths")
         if s.final:
             if any(abs(b - s.start) < 1e-6 for _, b in windows["breakdown"]):
                 return "eighths"
-            if style in ("pop", "upbeat") and "riser" in c:
+            if style.riser and "riser" in c:
                 return "riser"
-            used = plan_device.used_triplet
-            plan_device.used_triplet = True
-            return "eighths" if used else "triplet"
-        # vary the devices: the first swell gets a riser, then ONE triplet fill, then plain pickups
-        if style in ("pop", "upbeat") and prev.texture == "swell" and "riser" in c and not plan_device.used_riser:
+            used = plan_device.used_spice
+            plan_device.used_spice = True
+            return "eighths" if used else spice
+        if style.riser and prev.texture == "swell" and "riser" in c and not plan_device.used_riser:
             plan_device.used_riser = True
             return "riser"
-        first_triplet = not plan_device.used_triplet
-        plan_device.used_triplet = True
-        return "triplet" if first_triplet else "eighths"
-    plan_device.used_triplet = False
+        first = not plan_device.used_spice
+        plan_device.used_spice = True
+        return spice if first else "eighths"
+    plan_device.used_spice = False
     plan_device.used_riser = False
 
     def target(i, L):                                   # a voice's first note of the new section
@@ -875,29 +1053,44 @@ def ear_candy(parts: list[list[PartNote]], sections: list[Section], chart: list[
                 # vocal riser: a breathy "hoo" slide up into the chorus (a white-noise sweep, sung)
                 a = L - 2
                 done = []
-                for i in range(3):
-                    p_to = target(i, L)
-                    if p_to is None:
+                vs = [i for i in free(range(3), a) if target(i, L) is not None]
+                # each voice slides from 3-5 scale steps below its target, chosen so that no two
+                # voices slide in parallel 5ths / octaves and nobody dips under the voice below
+                best = None
+                from itertools import product as _prod
+                for offs in _prod((-4, -3, -5), repeat=len(vs)):
+                    start = {i: _scale_step(target(i, L), k, o) for i, o in zip(vs, offs)}
+                    if not all(in_range(i, p) for i, p in start.items()):
                         continue
-                    p0 = _scale_step(p_to, k, -4)
-                    if not in_range(i, p0):
+                    col_a = tuple(start.get(i, _pitch_at(parts[i], a)) for i in range(4))
+                    if any(col_a[i] is not None and col_a[i + 1] is not None and col_a[i] < col_a[i + 1]
+                           for i in range(3)):
                         continue
-                    below = [_pitch_at(parts[i + 1], t) for t in (a, a + 1)] if i < 3 else []
-                    if any(x is not None and p0 < x for x in below):
-                        continue                              # would dip under the voice below
-                    parts[i] = _replace(parts[i], a, L, [PartNote(a, 2.0, p0, lyric="hoo")])
-                    marks.gliss.append((i, a, L))
+                    col_b = tuple(target(i, L) if i in start else _pitch_at(parts[i], L) for i in range(4))
+                    sub_a = tuple(x if (i in start or i == 3) else None for i, x in enumerate(col_a))
+                    sub_b = tuple(x if (i in start or i == 3) else None for i, x in enumerate(col_b))
+                    if _has_parallels(sub_a, sub_b):
+                        continue
+                    best = start
+                    break
+                noise = style.genre in ("edm", "hiphop")      # a white-noise sweep, not a pitched slide
+                for i, p0 in (best or {}).items():
+                    if noise:
+                        parts[i] = _replace(parts[i], a, L, [PartNote(a, 2.0, target(i, L), lyric="Shh", rap=True)])
+                    else:
+                        parts[i] = _replace(parts[i], a, L, [PartNote(a, 2.0, p0, lyric="hoo")])
+                        marks.gliss.append((i, a, L))
                     done.append(i)
                 if len(done) >= 2:
                     for i in done:
                         marks.hairpins.append((i, a, L, "<"))
-                        marks.texts.append((i, a, "riser (breathy)"))
-                    marks.candy.append((a, f"vocal riser into {s.title}"))
+                        marks.texts.append((i, a, "white-noise sweep" if noise else "riser (breathy)"))
+                    marks.candy.append((a, ("'Shh' noise sweep" if noise else "vocal riser") + f" into {s.title}"))
                 continue
-            n_notes, step = (3, 1 / 3) if kind == "triplet" else (2, 0.5)
-            a = L - 1 if kind == "triplet" else L - 1.0
+            n_notes, step = {"triplet": (3, 1 / 3), "sixteenths": (4, 0.25)}.get(kind, (2, 0.5))
+            a = L - 1.0
             seqs = {}
-            for i in range(3):
+            for i in free(range(3), a):
                 p_to = target(i, L)
                 if p_to is None:
                     continue
@@ -905,7 +1098,7 @@ def ear_candy(parts: list[list[PartNote]], sections: list[Section], chart: list[
                 if p_from is None:                         # coming back in: scoop up from below
                     seq = [_scale_step(p_to, k, -j) for j in range(n_notes, 0, -1)]
                 elif p_from == p_to:
-                    seq = [p_from, _scale_step(p_from, k, 1), p_from][:n_notes]
+                    seq = [p_from, _scale_step(p_from, k, 1), p_from, _scale_step(p_from, k, -1)][:n_notes]
                 else:
                     d = 1 if p_to > p_from else -1
                     path, q = [], p_from
@@ -959,19 +1152,20 @@ def ear_candy(parts: list[list[PartNote]], sections: list[Section], chart: list[
                         break
             if len(seqs) < 2:
                 continue
-            sylls = ["Ba", "da", "da"] if kind == "triplet" else ["Ba", "da"]
+            sylls = {"triplet": ["Ba", "da", "da"], "sixteenths": ["Ba", "da", "ba", "da"]}.get(kind, ["Ba", "da"])
             for i, seq in seqs.items():
                 new = [PartNote(a + j * step, step, x, lyric=syl) for j, (x, syl) in enumerate(zip(seq, sylls))]
                 parts[i] = _replace(parts[i], a, L, new)
             marks.hairpins.append((None, a, L, "<"))
-            marks.candy.append((a, ("triplet" if kind == "triplet" else "eighth-note") + f" pickup fill into {s.title}"))
+            marks.candy.append((a, {"triplet": "triplet", "sixteenths": "16th-note"}.get(kind, "eighth-note")
+                                + f" pickup fill into {s.title}"))
 
     # ---- echoes of the soloist's phrase endings (the last words, shortened to fit the breath)
     if "echo" in c:
         chord_tone = lambda p, t: (p % 12) in chord_at(chart, t).pcs()
         v0 = ens.voices[0]
         for s in sections:
-            if s.texture not in ("pad", "hum") or not s.sung:
+            if s.texture not in ("pad", "hum") or not s.sung or carries_tune(s):
                 continue
             ss = [n for n in solo if s.start <= n.start < s.end]
             done = 0
@@ -1108,7 +1302,7 @@ def ear_candy(parts: list[list[PartNote]], sections: list[Section], chart: list[
                     marks.candy.append((finals[i].start, "add9 colour in the final chord"))
         if "suspension" in c and not ch.is_none:
             third = ch.pcs()[1]
-            for i in (2, 1, 0):
+            for i in free((2, 1, 0), total - 0.01):
                 f = finals[i]
                 if f.midi % 12 != third or f.dur < 2:
                     continue
@@ -1125,7 +1319,7 @@ def ear_candy(parts: list[list[PartNote]], sections: list[Section], chart: list[
         marks.hairpins.append((None, max(0.0, total - 2 * m), total, ">"))
 
     # ---- swells on long held chords (ballad / acoustic)
-    if "swell" in c and style in ("ballad", "acoustic"):
+    if "swell" in c and style.swells:
         for s in sections:
             if s.texture not in ("pad", "hum"):
                 continue
@@ -1145,7 +1339,7 @@ def ear_candy(parts: list[list[PartNote]], sections: list[Section], chart: list[
             b1 = min(b0 + m, s.end)
             cut = b1 - 0.5
             marks.hairpins.append((None, b0, cut, "<"))
-            for i in range(3):
+            for i in free(range(3), cut):
                 n = _at(parts[i], cut)
                 if n is not None and n.midi is not None and n.start < cut - 1e-6 and n.lyric != "hoo":
                     parts[i] = _replace(parts[i], cut, b1, [])
@@ -1180,7 +1374,7 @@ def ear_candy(parts: list[list[PartNote]], sections: list[Section], chart: list[
                 perc += [(b0 + h, 0.5, "hat", None) for h in np.arange(0, m, 0.5)]
         if perc:
             marks.candy.append((min(p[0] for p in perc), "written vocal-percussion part (kick / snare / hi-hat)"))
-    elif "body_perc" in c and style in ("pop", "upbeat") and m == 4:
+    elif "body_perc" in c and style.punchy and m == 4:
         marks.perc_name = "Body Percussion"
         for a, b in windows["breakdown"]:
             perc += [(a + 1, 1.0, "snap", "snap"), (a + 3, 1.0, "snap", None)]
@@ -1235,6 +1429,19 @@ def add_lyrics(parts: list[list[PartNote]], sections: list[Section]) -> None:
             if resting or syl != prev_syl or (syl in SHORT and n.dur <= 1.0 + 1e-6):
                 n.lyric = syl
             prev_syl, resting = syl, False
+        # fast lines: alternate tongue positions ("Di-ga-di-ga", "Du-ga") instead of one
+        # repeated consonant (singers can't say "Dn-Dn-Dn-Dn" at 16th-note speed)
+        run: list = []
+        for n in part + [PartNote(1e9, 0, None)]:
+            fast = n.midi is not None and n.dur <= 0.25 + 1e-6 and n.lyric in SHORT
+            if fast and run and abs(run[-1].start + run[-1].dur - n.start) < 1e-6:
+                run.append(n)
+                continue
+            if len(run) >= 3:
+                first = "Du" if i == len(parts) - 1 else "Di"
+                for k, x in enumerate(run):
+                    x.lyric = first if k % 2 == 0 else "ga"
+            run = [n] if fast else []
         sung = [n for n in part if n.midi is not None]
         if sung:
             sung[-1].fermata = True
@@ -1248,7 +1455,7 @@ def solo_part(solo: list[Note], total: float) -> list[PartNote]:
             continue
         if n.start > t + 1e-6:
             out.append(PartNote(t, n.start - t, None))
-        out.append(PartNote(n.start, min(n.dur, total - n.start), n.midi))
+        out.append(PartNote(n.start, min(n.dur, total - n.start), n.midi, n.lyric, syllabic=n.syllabic, rap=n.rap))
         t = n.start + n.dur
     if t < total - 1e-6:
         out.append(PartNote(t, total - t, None))
@@ -1258,19 +1465,31 @@ def solo_part(solo: list[Note], total: float) -> list[PartNote]:
 # =============================================================================
 # Final safety net
 # =============================================================================
+def _clean_around(parts, n, son_times) -> bool:
+    """True if no parallels appear on any step into, through or out of note n (as it now stands)."""
+    ts = [t for t in son_times if n.start - 1e-6 <= t < n.start + n.dur - 1e-6]
+    if not ts:
+        return True
+    i0 = son_times.index(ts[0])
+    i1 = son_times.index(ts[-1])
+    win = son_times[max(0, i0 - 1): i1 + 2]
+    chords = [tuple(_pitch_at(p, t) for p in parts) for t in win]
+    return not any(_has_parallels(x, y) for x, y in zip(chords, chords[1:]))
+
+
 def repair(parts: list[list[PartNote]], sections: list[Section], chart: list[ChordSeg],
-           ens: Ensemble, max_rounds: int = 6) -> int:
+           ens: Ensemble, max_rounds: int = 160) -> int:
     """Scan the finished choir parts at every attack, like a proof-reader, and fix any
     parallel 5th/8ve or over-wide gap that slipped through at section seams.  Only inner
     notes are changed (never a tune note in the top voice), always to another chord tone."""
-    tune_secs = [(s.start, s.end) for s in sections if s.texture == "melody"]
+    tune_secs = [(s.start, s.end) for s in sections if carries_tune(s)]
     is_tune = lambda vi, t: vi == 0 and any(a <= t < b for a, b in tune_secs)
     fixes = 0
     for _ in range(max_rounds):
         onsets = sorted({round(n.start * 12) / 12 for p in parts for n in p if n.midi is not None})
         son = [(t, tuple(_pitch_at(p, t) for p in parts)) for t in onsets]
         changed = False
-        for (t0, a), (t1, b) in zip(son, son[1:]):
+        for k_s, ((t0, a), (t1, b)) in enumerate(zip(son, son[1:])):
             bad = None
             if _has_parallels(a, b):
                 for i, j in _PAIRS:
@@ -1289,7 +1508,7 @@ def repair(parts: list[list[PartNote]], sections: list[Section], chart: list[Cho
                         continue
                     pcs = set(chord_at(chart, t1).pcs())
                     vr = ens.voices[v]
-                    up = b[v - 1] if v > 0 else 999
+                    up = b[v - 1] if v > 0 and b[v - 1] is not None else 999
                     down = b[v + 1] if v < 3 and b[v + 1] is not None else -1
                     opts = sorted((p for p in range(vr.lo, vr.hi + 1) if p % 12 in pcs and down <= p <= up
                                    and p != b[v]), key=lambda p: abs(p - b[v]))
@@ -1304,13 +1523,133 @@ def repair(parts: list[list[PartNote]], sections: list[Section], chart: list[Cho
                         return True
                     for p in opts:
                         trial = tuple(p if k == v else x for k, x in enumerate(b))
-                        if not _has_parallels(a, trial) and abs(p - b[v]) <= 7 and fits(p):
+                        gap_ok = (v >= 2 or trial[v + 1] is None or p - trial[v + 1] <= ens.max_gap[v]) and \
+                                 (v == 0 or v - 1 >= 2 or trial[v - 1] is None or trial[v - 1] - p <= ens.max_gap[v - 1])
+                        if not _has_parallels(a, trial) and abs(p - b[v]) <= 7 and fits(p) and gap_ok:
                             n.midi = p
                             fixes += 1
                             changed = True
                             break
                     if changed:
                         break
+                if not changed:
+                    # fix it from the other side: re-pitch the note this voice sings just before
+                    pre = son[k_s - 1][1] if k_s > 0 else None
+                    for v in order:
+                        n0 = _at(parts[v], t0)
+                        if n0 is None or n0.midi is None or n0.start + n0.dur > t1 + 1e-6:
+                            continue
+                        split = n0.start < t0 - 1e-6           # a held note: re-pitch only its tail
+                        if split and t1 - t0 < 0.5 - 1e-6:
+                            continue
+                        pcs0 = set(chord_at(chart, t0).pcs())
+                        vr = ens.voices[v]
+                        up = a[v - 1] if v > 0 and a[v - 1] is not None else 999
+                        down = a[v + 1] if v < 3 and a[v + 1] is not None else -1
+                        for q in sorted((q for q in range(vr.lo, vr.hi + 1) if q % 12 in pcs0 and down <= q <= up
+                                         and q != a[v] and abs(q - a[v]) <= 7), key=lambda q: abs(q - a[v])):
+                            ta = tuple(q if k == v else x for k, x in enumerate(a))
+                            if _has_parallels(ta, b) or (pre is not None and _has_parallels(pre, ta)):
+                                continue
+                            if v < 2 and ta[v + 1] is not None and q - ta[v + 1] > ens.max_gap[v]:
+                                continue
+                            if v > 0 and v - 1 < 2 and ta[v - 1] is not None and ta[v - 1] - q > ens.max_gap[v - 1]:
+                                continue
+                            if split:
+                                end0 = n0.start + n0.dur
+                                head = PartNote(n0.start, t0 - n0.start, n0.midi, n0.lyric, False, n0.artic)
+                                tail = PartNote(t0, end0 - t0, q)
+                                for x_ in (head, tail):
+                                    x_.__dict__.update({k_: v_ for k_, v_ in n0.__dict__.items() if k_.startswith("_")})
+                                parts[v] = _replace(parts[v], n0.start, end0, [head, tail])
+                            else:
+                                n0.midi = q
+                            fixes += 1
+                            changed = True
+                            break
+                        if changed:
+                            break
+                if not changed:
+                    # no other note works (e.g. the tune sits at the bottom of the voice below):
+                    # an inner voice that starts a short note here breathes instead
+                    for v in [v for v in (2, 1, 3) if v in bad and not is_tune(v, t1)]:
+                        n = _at(parts[v], t1)
+                        if n is not None and n.midi is not None and abs(n.start - t1) < 1e-6 and n.dur <= 2.0 + 1e-6:
+                            n.midi = None
+                            n.lyric = None
+                            fixes += 1
+                            changed = True
+                            break
+            if changed:
+                break
+            # crossings: a lower voice sounding above the one over it (e.g. the tune dips low)
+            for i in range(3):
+                x, y = b[i], b[i + 1]
+                if x is None or y is None or y <= x:
+                    continue
+                v = i + 1
+                n = _at(parts[v], t1)
+                if n is None or n.midi is None:
+                    continue
+                vr = ens.voices[v]
+                span = [t for t, _ in son if n.start - 1e-6 <= t < n.start + n.dur - 1e-6] or [t1]
+                pcs = set(chord_at(chart, t1).pcs())
+
+                def fits_cross(p_):
+                    for t in span:
+                        hi_ = _pitch_at(parts[v - 1], t)
+                        lo_ = _pitch_at(parts[v + 1], t) if v < 3 else None
+                        if (hi_ is not None and p_ > hi_) or (lo_ is not None and p_ < lo_):
+                            return False
+                    return True
+                opts = [y - 12] + sorted((q for q in range(vr.lo, x + 1) if q % 12 in pcs), key=lambda q: abs(q - y)) + [x]
+                for split in (False, True):
+                    if split:
+                        # the held note was fine before: change it only while the voice above dips
+                        up_n = _at(parts[v - 1], t1)
+                        w_end = min(n.start + n.dur, up_n.start + up_n.dur if up_n is not None else t1 + 1)
+                        if w_end <= t1 + 1e-6:
+                            break
+                        span = [t for t in span if t1 - 1e-6 <= t < w_end - 1e-6] or [t1]
+                    for q in opts:
+                        if vr.lo <= q <= vr.hi and fits_cross(q):
+                            trial = tuple(q if k == v else z for k, z in enumerate(b))
+                            if not _has_parallels(a, trial):
+                                if split:
+                                    end0 = n.start + n.dur
+                                    new = []
+                                    if t1 > n.start + 1e-6:
+                                        head = PartNote(n.start, t1 - n.start, n.midi, n.lyric, False, n.artic)
+                                        new.append(head)
+                                    new.append(PartNote(t1, w_end - t1, q))
+                                    if end0 > w_end + 1e-6:
+                                        new.append(PartNote(w_end, end0 - w_end, n.midi, None, n.fermata))
+                                    for x_ in new:
+                                        x_.__dict__.update({k_: v_ for k_, v_ in n.__dict__.items() if k_.startswith("_")})
+                                    parts[v] = _replace(parts[v], n.start, end0, new)
+                                else:
+                                    n.midi = q
+                                fixes += 1
+                                changed = True
+                                break
+                    if changed:
+                        break
+                    if split and not changed and span and w_end - t1 <= 2.0 + 1e-6:
+                        # nothing fits under the dip: this voice breathes for a moment instead
+                        end0 = n.start + n.dur
+                        new = []
+                        if t1 > n.start + 1e-6:
+                            new.append(PartNote(n.start, t1 - n.start, n.midi, n.lyric, False, n.artic))
+                        new.append(PartNote(t1, w_end - t1, None))
+                        if end0 > w_end + 1e-6:
+                            new.append(PartNote(w_end, end0 - w_end, n.midi, None, n.fermata))
+                        for x_ in new:
+                            x_.__dict__.update({k_: v_ for k_, v_ in n.__dict__.items() if k_.startswith("_")})
+                        parts[v] = _replace(parts[v], n.start, end0, new)
+                        fixes += 1
+                        changed = True
+                if changed:
+                    break
             if changed:
                 break
             # spacing between the upper voices
@@ -1320,20 +1659,46 @@ def repair(parts: list[list[PartNote]], sections: list[Section], chart: list[Cho
                 x, y = b[i], b[i + 1]
                 if x is None or y is None or x - y <= ens.max_gap[i]:
                     continue
-                n = _at(parts[i + 1], t1)
-                lowest = b[i + 2]
-                if n is not None and y + 12 <= x and ens.voices[i + 1].lo <= y + 12 <= ens.voices[i + 1].hi:
-                    trial = tuple(y + 12 if k == i + 1 else z for k, z in enumerate(b))
-                    # the moved note must stay under the voice above for as long as it is held
-                    span = [t for t, _ in son if n.start - 1e-6 <= t < n.start + n.dur - 1e-6]
-                    under = all((_pitch_at(parts[i], t) is None or y + 12 <= _pitch_at(parts[i], t)) and
-                                (_pitch_at(parts[i], t) is None or _pitch_at(parts[i], t) - (y + 12) <= ens.max_gap[i])
-                                for t in span)
-                    if under and not _has_parallels(a, trial):
-                        n.midi = y + 12
-                        fixes += 1
-                        changed = True
+                pcs = set(chord_at(chart, t1).pcs())
+                # move the lower voice up (any chord tone within reach), else the upper one down
+                for v, lo_t, hi_t in ((i + 1, x - ens.max_gap[i], x), (i, y, y + ens.max_gap[i])):
+                    if is_tune(v, t1):
+                        continue
+                    n = _at(parts[v], t1)
+                    if n is None or n.midi is None:
+                        continue
+                    vr = ens.voices[v]
+                    span = [t for t, _ in son if n.start - 1e-6 <= t < n.start + n.dur - 1e-6] or [t1]
+                    opts = sorted((q for q in range(max(vr.lo, lo_t), min(vr.hi, hi_t) + 1)
+                                   if q % 12 in pcs or q == n.midi + 12 or q == n.midi - 12),
+                                  key=lambda q: abs(q - n.midi))
+
+                    def ok_sp(q):
+                        for t in span:
+                            up_ = _pitch_at(parts[v - 1], t) if v > 0 else None
+                            dn_ = _pitch_at(parts[v + 1], t) if v < 3 else None
+                            if up_ is not None and (q > up_ or (v - 1 < 2 and up_ - q > ens.max_gap[v - 1])):
+                                return False
+                            if dn_ is not None and (q < dn_ or (v < 2 and q - dn_ > ens.max_gap[v])):
+                                return False
+                        return True
+                    for q in opts:
+                        if q == n.midi:
+                            continue
+                        trial = tuple(q if k == v else z for k, z in enumerate(b))
+                        if ok_sp(q) and not _has_parallels(a, trial):
+                            old_m = n.midi
+                            n.midi = q
+                            if not _clean_around(parts, n, [t for t, _ in son]):
+                                n.midi = old_m
+                                continue
+                            fixes += 1
+                            changed = True
+                            break
+                    if changed:
                         break
+                if changed:
+                    break
             if changed:
                 break
         if not changed:

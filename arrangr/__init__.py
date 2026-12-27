@@ -2,4 +2,4 @@
 from .pipeline import Options, run
 
 __all__ = ["Options", "run"]
-__version__ = "6.1.0"
+__version__ = "8.3.0"
